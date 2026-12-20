@@ -26,7 +26,7 @@ def identify_perfume_from_image(uploaded_file):
         "If size is not visible, default to \"100ml\"."
     )
     resp = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash",
         contents=[img, prompt],
     )
     text = resp.text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
