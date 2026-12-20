@@ -10,12 +10,35 @@ import requests
 import streamlit as st
 from bs4 import BeautifulSoup
 from PIL import Image
+from google import genai
+
+
+def identify_perfume_from_image(uploaded_file):
+    api_key = st.secrets.get("GEMINI_API_KEY")
+    if not api_key:
+        return None
+    client = genai.Client(api_key=api_key)
+    img = Image.open(uploaded_file)
+    prompt = (
+        "Identify the exact perfume from this bottle or box photo. "
+        "Return ONLY valid JSON with keys: brand, name, size, type. "
+        "Example: {\"brand\": \"Jean Paul Gaultier\", \"name\": \"Scandal\", \"size\": \"100ml\", \"type\": \"EDP\"}. "
+        "If size is not visible, default to \"100ml\"."
+    )
+    resp = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=[img, prompt],
+    )
+    text = resp.text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    return json.loads(text)
+
 
 st.set_page_config(
-    page_title="Impulse Aromas — Perfume Price Tracker",
+    page_title="Impulse Aromas – Perfume Price Tracker",
     page_icon="🧴",
     layout="centered",
 )
+
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CSV_FILE = os.path.join(BASE_DIR, "perfume_price_log.csv")
@@ -353,32 +376,28 @@ with tab_photo:
     if img_file is not None:
         st.image(img_file, caption="Bottle/Box preview", use_container_width=True)
 
-        c1, c2, c3 = st.columns([1.2, 2, 1])
-        p_brand = c1.text_input("Brand", placeholder="e.g. Armani", key="p_brand")
-        p_name = c2.text_input("Perfume Name", placeholder="e.g. Stronger With You Intensely", key="p_name")
-        p_size = c3.text_input("Size", value="100ml", key="p_size")
-        p_notes = st.text_area(
-            "Details on bottle/box (optional)",
-            placeholder="e.g. Batch code, EDP/EDT, Made in France, sealed/tester, seller notes...",
-            key="p_notes",
-        )
+        file_id = f"{img_file.name}_{img_file.size}"
+        if st.session_state.get("last_auto_file") != file_id:
+            with st.spinner("Reading bottle/box & searching prices..."):
+                try:
+                    info = identify_perfume_from_image(img_file)
+                    if info:
+                        brand = info.get("brand", "").strip()
+                        name = info.get("name", "").strip()
+                        size = info.get("size", "100ml").strip()
+                        ptype = info.get("type", "").strip()
+                        size_full = f"{size} {ptype}".strip()
 
-        col_save, col_search = st.columns(2)
-        if col_save.button("💾 Save Photo to Vault", use_container_width=True):
-            if not p_name.strip():
-                st.warning("Enter at least a perfume name before saving.")
-            else:
-                save_to_vault(img_file, p_brand, p_name, p_size, p_notes)
-                st.success(f"Saved **{p_brand} {p_name}** to `photo_vault/`!")
+                        save_to_vault(img_file, brand, name, size_full, "Auto-detected")
+                        results, size_fmt = run_store_search(brand, name, size_full)
 
-        if col_search.button("🔍 Save & Search Prices", type="primary", use_container_width=True):
-            if not p_name.strip():
-                st.warning("Enter at least a perfume name.")
-            else:
-                save_to_vault(img_file, p_brand, p_name, p_size, p_notes)
-                results, size_fmt = run_store_search(p_brand, p_name, p_size)
-                st.session_state["last_results"] = (p_brand, p_name, size_fmt, results)
-
+                        st.session_state["last_auto_file"] = file_id
+                        st.session_state["last_results"] = (brand, name, size_fmt, results)
+                        st.success(f"Detected: **{brand} {name} {size_full}**")
+                    else:
+                        st.error("Missing GEMINI_API_KEY in Streamlit Secrets.")
+                except Exception as e:
+                    st.error(f"Could not auto-identify image: {e}")
 with tab_vault:
     vault = load_vault()
     if not vault:
